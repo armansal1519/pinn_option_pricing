@@ -156,6 +156,179 @@ class PlotGenerator:
             plt.close()
     
     @staticmethod
+    def plot_error_distribution(
+        errors: np.ndarray,
+        error_type: str = "absolute",
+        save_path: Optional[Path] = None,
+        show: bool = True
+    ):
+        """
+        Plot error distribution histogram.
+        
+        Args:
+            errors: Array of errors
+            error_type: Type of error ("absolute" or "relative")
+            save_path: Path to save figure
+            show: Whether to display plot
+        """
+        fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+        
+        # Histogram
+        axes[0].hist(errors, bins=50, edgecolor='black', alpha=0.7)
+        axes[0].set_xlabel(f'{error_type.capitalize()} Error', fontsize=11)
+        axes[0].set_ylabel('Frequency', fontsize=11)
+        axes[0].set_title(f'{error_type.capitalize()} Error Distribution', fontsize=12, fontweight='bold')
+        axes[0].grid(True, alpha=0.3)
+        axes[0].axvline(np.mean(errors), color='r', linestyle='--',
+                       label=f'Mean: {np.mean(errors):.4f}')
+        axes[0].legend()
+        
+        # Cumulative distribution
+        sorted_errors = np.sort(errors)
+        cumulative = np.arange(1, len(sorted_errors) + 1) / len(sorted_errors)
+        axes[1].plot(sorted_errors, cumulative, linewidth=2)
+        axes[1].set_xlabel(f'{error_type.capitalize()} Error', fontsize=11)
+        axes[1].set_ylabel('Cumulative Probability', fontsize=11)
+        axes[1].set_title(f'{error_type.capitalize()} Error CDF', fontsize=12, fontweight='bold')
+        axes[1].grid(True, alpha=0.3)
+        
+        plt.tight_layout()
+        
+        if save_path:
+            plt.savefig(save_path, dpi=300, bbox_inches='tight')
+        
+        if show:
+            plt.show()
+        else:
+            plt.close()
+    
+    @staticmethod
+    def plot_error_by_moneyness(
+        errors: np.ndarray,
+        moneyness_categories: np.ndarray,
+        save_path: Optional[Path] = None,
+        show: bool = True
+    ):
+        """
+        Plot error distribution by moneyness category.
+        
+        Args:
+            errors: Array of errors
+            moneyness_categories: Array of moneyness categories (ITM, ATM, OTM)
+            save_path: Path to save figure
+            show: Whether to display plot
+        """
+        fig, ax = plt.subplots(figsize=(10, 6))
+        
+        moneyness_order = ['OTM', 'ATM', 'ITM']
+        data_to_plot = [errors[moneyness_categories == m] for m in moneyness_order 
+                       if m in moneyness_categories]
+        labels_to_plot = [m for m in moneyness_order if m in moneyness_categories]
+        
+        bp = ax.boxplot(data_to_plot, labels=labels_to_plot, patch_artist=True)
+        for patch in bp['boxes']:
+            patch.set_facecolor('lightblue')
+            patch.set_alpha(0.7)
+        
+        ax.set_ylabel('Error', fontsize=11)
+        ax.set_xlabel('Moneyness Category', fontsize=11)
+        ax.set_title('Error Distribution by Moneyness', fontsize=12, fontweight='bold')
+        ax.grid(True, alpha=0.3, axis='y')
+        
+        plt.tight_layout()
+        
+        if save_path:
+            plt.savefig(save_path, dpi=300, bbox_inches='tight')
+        
+        if show:
+            plt.show()
+        else:
+            plt.close()
+    
+    @staticmethod
+    def plot_error_by_time(
+        errors: np.ndarray,
+        time_to_expiry: np.ndarray,
+        save_path: Optional[Path] = None,
+        show: bool = True
+    ):
+        """
+        Plot error vs time to expiry.
+        
+        Args:
+            errors: Array of errors
+            time_to_expiry: Array of time to expiry values
+            save_path: Path to save figure
+            show: Whether to display plot
+        """
+        fig, ax = plt.subplots(figsize=(10, 6))
+        
+        # Scatter plot
+        scatter = ax.scatter(time_to_expiry, errors, alpha=0.5, s=20, 
+                            c=errors, cmap='viridis')
+        
+        # Moving average
+        sorted_idx = np.argsort(time_to_expiry)
+        sorted_t = time_to_expiry[sorted_idx]
+        sorted_err = errors[sorted_idx]
+        
+        window = max(50, len(errors) // 20)
+        moving_avg = pd.Series(sorted_err).rolling(window=window, center=True).mean()
+        ax.plot(sorted_t, moving_avg, 'r-', linewidth=2, label='Moving Average')
+        
+        ax.set_xlabel('Time to Expiry', fontsize=11)
+        ax.set_ylabel('Error', fontsize=11)
+        ax.set_title('Error vs Time to Expiry', fontsize=12, fontweight='bold')
+        ax.legend()
+        ax.grid(True, alpha=0.3)
+        plt.colorbar(scatter, ax=ax, label='Error')
+        
+        plt.tight_layout()
+        
+        if save_path:
+            plt.savefig(save_path, dpi=300, bbox_inches='tight')
+        
+        if show:
+            plt.show()
+        else:
+            plt.close()
+    
+    @staticmethod
+    def plot_speedup_analysis(
+        speedup_factors: np.ndarray,
+        save_path: Optional[Path] = None,
+        show: bool = True
+    ):
+        """
+        Plot computational speedup distribution.
+        
+        Args:
+            speedup_factors: Array of speedup factors
+            save_path: Path to save figure
+            show: Whether to display plot
+        """
+        fig, ax = plt.subplots(figsize=(10, 6))
+        
+        ax.hist(speedup_factors, bins=50, edgecolor='black', alpha=0.7, color='green')
+        ax.set_xlabel('Speedup Factor (MC time / PINN time)', fontsize=11)
+        ax.set_ylabel('Frequency', fontsize=11)
+        ax.set_title('Computational Speedup Distribution', fontsize=12, fontweight='bold')
+        ax.grid(True, alpha=0.3)
+        ax.axvline(np.mean(speedup_factors), color='r', linestyle='--',
+                  label=f'Mean: {np.mean(speedup_factors):.1f}x')
+        ax.legend()
+        
+        plt.tight_layout()
+        
+        if save_path:
+            plt.savefig(save_path, dpi=300, bbox_inches='tight')
+        
+        if show:
+            plt.show()
+        else:
+            plt.close()
+    
+    @staticmethod
     def plot_predicted_vs_actual(
         predicted: np.ndarray,
         actual: np.ndarray,

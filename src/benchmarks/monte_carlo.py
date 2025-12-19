@@ -71,8 +71,13 @@ class MonteCarloPricer:
         except np.linalg.LinAlgError:
             # If not positive definite, use eigendecomposition
             eigenvals, eigenvecs = np.linalg.eigh(correlation_matrix)
-            eigenvals = np.maximum(eigenvals, 0)  # Ensure non-negative
+            eigenvals = np.maximum(eigenvals, 1e-8)  # Ensure positive (avoid numerical issues)
             L = eigenvecs @ np.diag(np.sqrt(eigenvals))
+        
+        # Check for NaN or Inf in L
+        if np.any(np.isnan(L)) or np.any(np.isinf(L)):
+            # Fallback to identity if correlation matrix is invalid
+            L = np.eye(num_assets)
         
         # Initialize paths
         paths = np.zeros((self.num_simulations, self.num_time_steps + 1, num_assets))
@@ -82,15 +87,25 @@ class MonteCarloPricer:
         if self.use_quasi_monte_carlo:
             try:
                 from scipy.stats import qmc
+                # Sobol requires n to be power of 2, so round up
+                total_samples = self.num_simulations * self.num_time_steps
+                power_of_2 = 2 ** int(np.ceil(np.log2(total_samples)))
+                
                 sobol = qmc.Sobol(d=num_assets, seed=seed)
-                random_numbers = sobol.random(n=self.num_simulations * self.num_time_steps)
+                random_numbers = sobol.random(n=power_of_2)
+                # Take only what we need
+                random_numbers = random_numbers[:total_samples]
                 # Transform to standard normal
-                random_numbers = norm.ppf(random_numbers)
+                random_numbers = norm.ppf(np.clip(random_numbers, 1e-8, 1-1e-8))  # Clip to avoid inf
                 random_numbers = random_numbers.reshape(self.num_simulations, self.num_time_steps, num_assets)
-            except ImportError:
-                # Fallback to standard random if scipy.stats.qmc not available
+            except (ImportError, Exception) as e:
+                # Fallback to standard random if scipy.stats.qmc not available or error
+                if seed is not None:
+                    np.random.seed(seed)
                 random_numbers = np.random.randn(self.num_simulations, self.num_time_steps, num_assets)
         else:
+            if seed is not None:
+                np.random.seed(seed)
             random_numbers = np.random.randn(self.num_simulations, self.num_time_steps, num_assets)
         
         # Generate paths

@@ -6,6 +6,7 @@ import torch
 import torch.optim as optim
 from torch.optim.lr_scheduler import StepLR, CosineAnnealingLR, ReduceLROnPlateau, LambdaLR
 import numpy as np
+import pandas as pd
 from pathlib import Path
 from typing import Optional, Dict, List
 from tqdm import tqdm
@@ -754,3 +755,70 @@ class PINNTrainer:
         if 'scheduler_state_dict' in checkpoint and self.lr_scheduler is not None:
             self.lr_scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
         return checkpoint.get('epoch', 0)
+    
+    def export_training_history_to_csv(self, output_path: Optional[Path] = None) -> Path:
+        """
+        Export training history to CSV file.
+        
+        Args:
+            output_path: Path to save CSV file. If None, saves to results/training_history.csv
+        
+        Returns:
+            Path to saved CSV file
+        """
+        if output_path is None:
+            results_dir = Path('results')
+            results_dir.mkdir(parents=True, exist_ok=True)
+            output_path = results_dir / 'training_history.csv'
+        else:
+            output_path = Path(output_path)
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+        
+        # Prepare data for CSV
+        data = {
+            'epoch': self.history['epoch'],
+            'total_loss': self.history['total_loss'],
+            'pde_loss': self.history['pde_loss'],
+            'bc_loss': self.history['bc_loss'],
+            'gradient_norm': self.history.get('gradient_norm', [0.0] * len(self.history['epoch'])),
+            'learning_rate': self.history.get('learning_rate', [0.0] * len(self.history['epoch'])),
+            'pde_residual_mean': self.history.get('pde_residual_mean', [0.0] * len(self.history['epoch'])),
+            'pde_residual_std': self.history.get('pde_residual_std', [0.0] * len(self.history['epoch'])),
+            'bc_error_mean': self.history.get('bc_error_mean', [0.0] * len(self.history['epoch'])),
+            'bc_error_std': self.history.get('bc_error_std', [0.0] * len(self.history['epoch'])),
+            'lambda_pde': self.history.get('lambda_pde', [1.0] * len(self.history['epoch'])),
+            'lambda_bc': self.history.get('lambda_bc', [1.0] * len(self.history['epoch']))
+        }
+        
+        # Create DataFrame
+        df = pd.DataFrame(data)
+        
+        # Add summary statistics as additional rows
+        summary_data = {
+            'epoch': ['SUMMARY'],
+            'total_loss': [f"min={df['total_loss'].min():.6e}, max={df['total_loss'].max():.6e}, mean={df['total_loss'].mean():.6e}, std={df['total_loss'].std():.6e}"],
+            'pde_loss': [f"min={df['pde_loss'].min():.6e}, max={df['pde_loss'].max():.6e}, mean={df['pde_loss'].mean():.6e}, std={df['pde_loss'].std():.6e}"],
+            'bc_loss': [f"min={df['bc_loss'].min():.6e}, max={df['bc_loss'].max():.6e}, mean={df['bc_loss'].mean():.6e}, std={df['bc_loss'].std():.6e}"],
+            'gradient_norm': [f"min={df['gradient_norm'].min():.6e}, max={df['gradient_norm'].max():.6e}, mean={df['gradient_norm'].mean():.6e}, std={df['gradient_norm'].std():.6e}"],
+            'learning_rate': [f"min={df['learning_rate'].min():.6e}, max={df['learning_rate'].max():.6e}, mean={df['learning_rate'].mean():.6e}, std={df['learning_rate'].std():.6e}"],
+            'pde_residual_mean': [f"min={df['pde_residual_mean'].min():.6f}, max={df['pde_residual_mean'].max():.6f}, mean={df['pde_residual_mean'].mean():.6f}, std={df['pde_residual_mean'].std():.6f}"],
+            'pde_residual_std': [f"min={df['pde_residual_std'].min():.6f}, max={df['pde_residual_std'].max():.6f}, mean={df['pde_residual_std'].mean():.6f}, std={df['pde_residual_std'].std():.6f}"],
+            'bc_error_mean': [f"min={df['bc_error_mean'].min():.6f}, max={df['bc_error_mean'].max():.6f}, mean={df['bc_error_mean'].mean():.6f}, std={df['bc_error_mean'].std():.6f}"],
+            'bc_error_std': [f"min={df['bc_error_std'].min():.6f}, max={df['bc_error_std'].max():.6f}, mean={df['bc_error_std'].mean():.6f}, std={df['bc_error_std'].std():.6f}"],
+            'lambda_pde': [f"min={df['lambda_pde'].min():.6f}, max={df['lambda_pde'].max():.6f}, mean={df['lambda_pde'].mean():.6f}, std={df['lambda_pde'].std():.6f}"],
+            'lambda_bc': [f"min={df['lambda_bc'].min():.6f}, max={df['lambda_bc'].max():.6f}, mean={df['lambda_bc'].mean():.6f}, std={df['lambda_bc'].std():.6f}"]
+        }
+        
+        summary_df = pd.DataFrame(summary_data)
+        
+        # Combine data and summary
+        combined_df = pd.concat([df, summary_df], ignore_index=True)
+        
+        # Save to CSV
+        combined_df.to_csv(output_path, index=False)
+        
+        self.logger.info(f"Training history exported to {output_path}")
+        self.logger.info(f"  Total epochs: {len(df)}")
+        self.logger.info(f"  Best loss: {self.best_loss:.6e} at epoch {self.best_epoch}")
+        
+        return output_path

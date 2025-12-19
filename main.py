@@ -9,6 +9,7 @@ from pathlib import Path
 import torch
 import numpy as np
 import yaml
+import types
 
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent))
@@ -228,6 +229,12 @@ def main():
     # Save final model
     trainer.save_checkpoint(train_config['epochs'] - 1, is_best=False)
     
+    # Export training history to CSV
+    results_dir = Path(config['paths'].get('results_dir', 'results'))
+    results_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = trainer.export_training_history_to_csv(results_dir / 'training_history.csv')
+    print(f"Training history exported to: {csv_path}")
+    
     # Plot convergence
     figures_dir = Path(config['paths']['figures_dir'])
     figures_dir.mkdir(parents=True, exist_ok=True)
@@ -241,6 +248,47 @@ def main():
     print(f"Final loss: {history['total_loss'][-1]:.6f}")
     print(f"Checkpoints saved to: {checkpoint_dir}")
     print(f"Figures saved to: {figures_dir}")
+    print(f"Results saved to: {results_dir}")
+    
+    # Run comprehensive evaluation if requested
+    if '--evaluate' in sys.argv or config.get('auto_evaluate', False):
+        print("\n" + "="*80)
+        print("RUNNING COMPREHENSIVE EVALUATION")
+        print("="*80)
+        
+        try:
+            from experiments.comprehensive_evaluate import main as eval_main
+            
+            # Create evaluation args
+            eval_args = argparse.Namespace(
+                checkpoint=str(checkpoint_dir / 'best_model.pth'),
+                config=args.config,
+                num_test_points=config.get('evaluation', {}).get('num_test_points', 1000),
+                mc_simulations=config.get('evaluation', {}).get('mc_simulations', 100000),
+                output_dir=str(results_dir)
+            )
+            
+            # Temporarily replace sys.argv for evaluation
+            old_argv = sys.argv
+            sys.argv = ['comprehensive_evaluate.py'] + [
+                '--checkpoint', eval_args.checkpoint,
+                '--config', eval_args.config,
+                '--num-test-points', str(eval_args.num_test_points),
+                '--mc-simulations', str(eval_args.mc_simulations),
+                '--output-dir', eval_args.output_dir
+            ]
+            
+            eval_main()
+            
+            # Restore sys.argv
+            sys.argv = old_argv
+            
+            print("\nEvaluation complete! Results saved to:", results_dir)
+            
+        except Exception as e:
+            print(f"\nWarning: Evaluation failed with error: {e}")
+            print("You can run evaluation manually with:")
+            print(f"  python experiments/comprehensive_evaluate.py --checkpoint {checkpoint_dir / 'best_model.pth'}")
 
 
 if __name__ == '__main__':
