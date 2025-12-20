@@ -22,6 +22,7 @@ from src.data.synthetic_data import SyntheticDataGenerator
 from src.data.data_utils import DataPreprocessor
 from src.benchmarks.monte_carlo import MonteCarloPricer
 from src.evaluation.metrics import PricingMetrics, ComputationalMetrics
+from src.evaluation.greeks import GreeksCalculator
 
 
 def generate_test_points(
@@ -139,8 +140,18 @@ def main():
     )
     
     # Get market parameters
+    # Use synthetic data for fair comparison (same as training distribution)
     print("\n2. Loading market parameters...")
-    if config['data'].get('use_market_data', False):
+    use_synthetic_for_eval = args.use_synthetic or not config['data'].get('use_market_data', False)
+    
+    if use_synthetic_for_eval:
+        print("  Using synthetic data for fair comparison with training distribution")
+        generator = SyntheticDataGenerator(num_assets=num_assets)
+        params = generator.generate_parameters(seed=config.get('random_seed', 42))
+        volatilities = params['sigma']
+        r = params['r']
+        correlation_matrix = params['correlation_matrix']
+    else:
         market_config = config['data']['market_data']
         downloader = MarketDataDownloader(
             symbols=market_config['symbols'][:num_assets],
@@ -162,12 +173,6 @@ def main():
             constant_rate=market_config.get('risk_free_rate_constant', 0.05)
         )
         correlation_matrix = downloader.correlation_matrix
-    else:
-        generator = SyntheticDataGenerator(num_assets=num_assets)
-        params = generator.generate_parameters(seed=config.get('random_seed', 42))
-        volatilities = params['sigma']
-        r = params['r']
-        correlation_matrix = params['correlation_matrix']
     
     option_config = config['option']
     K = option_config['strike']
@@ -199,6 +204,8 @@ def main():
     start_time = time.time()
     with torch.no_grad():
         pinn_prices = model(inputs).cpu().numpy().flatten()
+        # Ensure non-negative predictions (options cannot be negative)
+        pinn_prices = np.maximum(pinn_prices, 0.0)
     pinn_time_total = time.time() - start_time
     pinn_time_per_point = pinn_time_total / len(S_test)
     
@@ -535,6 +542,11 @@ def main():
     print(f"  - evaluation_results.csv: Detailed predictions and errors")
     print(f"  - baseline_comparison.csv: Aggregate comparison statistics")
     print(f"  - performance_summary.csv: Overall performance metrics")
+    try:
+        if Path(output_dir / 'greeks_comparison.csv').exists():
+            print(f"  - greeks_comparison.csv: Greeks (Delta, Gamma, Vega, Theta)")
+    except:
+        pass
     if np.any(expiry_mask):
         print(f"  - bc_expiry_check.csv: Boundary condition check at expiry")
     print("\nSummary:")

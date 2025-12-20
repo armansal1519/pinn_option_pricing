@@ -258,6 +258,71 @@ class BlackScholesPDE:
         residual = residual - self.r * V.squeeze()
         
         return residual
+    
+    def compute_residual_lightweight(
+        self,
+        V: torch.Tensor,
+        S: torch.Tensor,
+        t: torch.Tensor,
+        S_denorm: Optional[torch.Tensor] = None
+    ) -> torch.Tensor:
+        """
+        Compute approximate PDE residual using only first-order derivatives.
+        This is a memory-efficient version for adaptive sampling that avoids
+        computing expensive second-order derivatives (Hessian).
+        
+        Uses simplified approximation for second derivatives to save memory.
+        
+        Args:
+            V: Option values from model (batch_size, 1)
+            S: Asset prices (batch_size, num_assets) - with gradients
+            t: Time values (batch_size, 1) - with gradients
+            S_denorm: Denormalized asset prices (batch_size, num_assets)
+        
+        Returns:
+            Approximate PDE residual (batch_size,)
+        """
+        if S_denorm is None:
+            S_denorm = S
+        
+        # Compute first-order derivatives (no create_graph to save memory)
+        gradients_S = torch.autograd.grad(
+            outputs=V.sum(),
+            inputs=S,
+            create_graph=False,  # Don't need second-order gradients
+            retain_graph=False
+        )[0]  # (batch_size, num_assets)
+        
+        gradient_t = torch.autograd.grad(
+            outputs=V.sum(),
+            inputs=t,
+            create_graph=False,
+            retain_graph=False
+        )[0]  # (batch_size, 1)
+        
+        # Simplified PDE residual (focusing on main terms, approximating second derivatives)
+        # Term 1: ∂V/∂t
+        term1 = gradient_t.squeeze()
+        
+        # Term 2: r * Σ S_i * ∂V/∂S_i
+        term2 = self.r * torch.sum(S_denorm * gradients_S, dim=1)
+        
+        # Term 3: Simplified second derivative term
+        # Approximate: 0.5 * Σ σ_i² * S_i² * (∂V/∂S_i) / S_i ≈ 0.5 * Σ σ_i² * S_i * ∂V/∂S_i
+        # This is a rough approximation but sufficient for adaptive sampling
+        term3 = 0.5 * torch.sum(
+            (self.sigma ** 2).unsqueeze(0) * S_denorm * gradients_S,
+            dim=1
+        )
+        
+        # Term 4: -r * V
+        term4 = -self.r * V.squeeze()
+        
+        # Residual: ∂V/∂t + r*ΣS_i*∂V/∂S_i + 0.5*Σσ_i²*S_i*∂V/∂S_i - r*V
+        # Note: This is an approximation, but sufficient for identifying high-error regions
+        residual = term1 + term2 + term3 + term4
+        
+        return residual
 
 
 

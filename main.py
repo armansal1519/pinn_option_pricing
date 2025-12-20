@@ -201,7 +201,9 @@ def main():
         use_adaptive_loss=train_config.get('use_adaptive_loss', False),
         use_gradient_clipping=train_config.get('use_gradient_clipping', True),
         gradient_clip_value=train_config.get('gradient_clip_value', 1.0),
-        log_frequency=train_config.get('log_frequency', 100)
+        log_frequency=train_config.get('log_frequency', 100),
+        use_adaptive_sampling=train_config.get('use_adaptive_sampling', False),
+        adaptive_sampling_freq=train_config.get('adaptive_sampling_freq', 2000)
     )
     
     # Train
@@ -223,7 +225,9 @@ def main():
         use_curriculum=train_config.get('use_curriculum', True),
         curriculum_epochs=train_config.get('curriculum_epochs', 20000),
         validation_freq=train_config.get('validation_freq', 1000),
-        num_validation_points=train_config.get('num_validation_points', 1000)
+        num_validation_points=train_config.get('num_validation_points', 1000),
+        config=config,
+        seed=config.get('random_seed', 42)
     )
     
     # Save final model

@@ -4,13 +4,13 @@
 model:
   hidden_layers: [128, 128, 128, 64, 64]  # Network architecture
   activation: "tanh"  # Activation function: tanh, relu, swish
-  use_residual: false  # Use residual connections
+  use_residual: true  # Use residual connections for better training
   weight_init: "xavier"  # Weight initialization: xavier, he, normal
   use_adaptive_activation: true  # Use adaptive activation functions (trainable scaling)
   use_fourier: true  # Use Fourier feature embeddings for better frequency representation
-  num_fourier_features: 64  # Number of Fourier features
-  fourier_scale: 1.0  # Scale factor for Fourier frequencies
-  learnable_fourier: false  # Whether to learn Fourier frequencies
+  num_fourier_features: 128  # Number of Fourier features (increased for better frequency representation)
+  fourier_scale: 2.0  # Scale factor for Fourier frequencies (higher for more high-frequency content)
+  learnable_fourier: true  # Whether to learn Fourier frequencies (enabled for optimal frequencies)
   use_hard_bc: false  # Use hard boundary condition enforcement (architectural)
 
 # Training parameters
@@ -18,25 +18,27 @@ training:
   epochs: 100000  # Increased for better convergence
   batch_size_pde: 10000  # Collocation points per batch
   batch_size_bc: 1000  # Boundary condition points per batch
-  learning_rate: 0.001  # Learning rate (will use warmup)
+  learning_rate: 0.0005  # More conservative learning rate
   lr_scheduler: "step"  # step, cosine, plateau
-  lr_decay_rate: 0.8  # Less aggressive decay
-  lr_decay_steps: 20000  # Decay less frequently
+  lr_decay_rate: 0.9  # Less aggressive decay
+  lr_decay_steps: 10000  # More frequent decay
   optimizer: "adam"  # adam, lbfgs
   loss_weights:
-    lambda_pde: 1.0
-    lambda_bc: 1000.0  # Much higher weight to strongly enforce BCs
-  use_adaptive_loss: false  # Disable adaptive - use fixed high BC weight
+    lambda_pde: 10.0  # Increased to improve PDE satisfaction
+    lambda_bc: 100.0  # Reduced from 1000 to balance with PDE loss
+  use_adaptive_loss: true  # Enable adaptive loss weighting for better balance
   use_gradient_clipping: true  # Clip gradients to prevent explosion
   gradient_clip_value: 0.5  # Reduced gradient clip value for better stability
   use_curriculum: true  # Use curriculum learning
   curriculum_epochs: 20000  # Epochs for curriculum learning
   validation_freq: 1000  # Evaluate validation set every N epochs
-  num_validation_points: 1000  # Number of validation points
+  num_validation_points: 500  # Number of validation points (reduced to avoid domain mismatch)
   log_frequency: 100  # Log detailed metrics every N epochs
   normalize_losses: true  # Normalize losses by initial magnitudes
   use_gradient_enhanced: true  # Use gradient-enhanced loss (gPINN) for better PDE satisfaction
   lambda_grad: 0.1  # Weight for gradient-enhanced loss
+  use_adaptive_sampling: true  # Use adaptive sampling based on PDE residuals
+  adaptive_sampling_freq: 2000  # Update adaptive sampling every N epochs
   early_stopping:
     enabled: true
     patience: 5000

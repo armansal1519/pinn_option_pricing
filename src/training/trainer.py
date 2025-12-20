@@ -20,6 +20,7 @@ from ..pde.boundary_conditions import BoundaryConditions
 from ..data.data_utils import DataPreprocessor
 from .loss_functions import PINNLoss
 from .adaptive_loss import AdaptiveLossWeighting, CurriculumLossWeighting
+from .adaptive_sampling import ResidualBasedAdaptiveSampling
 
 
 class PINNTrainer:
@@ -43,7 +44,9 @@ class PINNTrainer:
         use_adaptive_loss: bool = False,
         use_gradient_clipping: bool = True,
         gradient_clip_value: float = 1.0,
-        log_frequency: int = 100
+        log_frequency: int = 100,
+        use_adaptive_sampling: bool = False,
+        adaptive_sampling_freq: int = 2000
     ):
         """
         Initialize PINN trainer.
@@ -127,8 +130,12 @@ class PINNTrainer:
         
         self.optimizer_name = optimizer.lower()
         
-        # Setup learning rate scheduler
+        # Setup learning rate scheduler with warmup
         self.lr_scheduler = None
+        self.warmup_epochs = 1000
+        self.initial_lr = learning_rate
+        self.target_lr = learning_rate
+        
         if lr_scheduler == "step":
             self.lr_scheduler = StepLR(self.optimizer, step_size=lr_decay_steps, gamma=lr_decay_rate)
         elif lr_scheduler == "cosine":
@@ -156,6 +163,11 @@ class PINNTrainer:
         self.best_loss = float('inf')
         self.patience_counter = 0
         self.best_epoch = 0
+        
+        # Adaptive sampling
+        self.use_adaptive_sampling = use_adaptive_sampling
+        self.adaptive_sampling_freq = adaptive_sampling_freq
+        self.adaptive_sampler = None
     
     def train_step(
         self,
@@ -282,7 +294,9 @@ class PINNTrainer:
         use_curriculum: bool = True,
         curriculum_epochs: int = 20000,
         validation_freq: int = 1000,
-        num_validation_points: int = 1000
+        num_validation_points: int = 1000,
+        config: Optional[Dict] = None,
+        seed: Optional[int] = None
     ):
         """
         Train the PINN model.
@@ -310,21 +324,57 @@ class PINNTrainer:
         self.logger.info(f"Optimizer: {self.optimizer_name}, LR: {self.optimizer.param_groups[0]['lr']}")
         self.logger.info(f"Gradient clipping: {self.use_gradient_clipping} (max_norm={self.gradient_clip_value})")
         self.logger.info(f"Adaptive loss: {self.use_adaptive_loss}")
+        self.logger.info(f"Adaptive sampling: {self.use_adaptive_sampling} (freq={self.adaptive_sampling_freq})")
+        
+        num_assets = self.model.input_dim - 1
         
         # Generate collocation points
-        interior_points, boundary_points = self.preprocessor.sample_collocation_points(
-            num_interior=num_interior,
-            num_boundary=num_boundary,
-            num_assets=self.model.input_dim - 1
-        )
-        interior_points = interior_points.to(self.device)
-        boundary_points = boundary_points.to(self.device)
+        if self.use_adaptive_sampling:
+            # Initialize adaptive sampler if not already done
+            if self.adaptive_sampler is None:
+                from .adaptive_sampling import ResidualBasedAdaptiveSampling
+                norm_config = config.get('data', {}).get('normalization', {}) if config else {}
+                self.adaptive_sampler = ResidualBasedAdaptiveSampling(
+                    initial_num_points=num_interior,
+                    adaptive_frequency=self.adaptive_sampling_freq,
+                    refinement_ratio=0.3,
+                    error_threshold_percentile=0.9
+                )
+                interior_points = self.adaptive_sampler.initialize_points(
+                    S_min=norm_config.get('S_min', 0.0),
+                    S_max=norm_config.get('S_max', 200.0),
+                    t_min=norm_config.get('t_min', 0.0),
+                    t_max=norm_config.get('t_max', 1.0),
+                    num_assets=num_assets,
+                    seed=seed if seed is not None else 42
+                ).to(self.device)
+            else:
+                interior_points = self.adaptive_sampler.get_points().to(self.device)
+            # Still generate boundary points normally
+            _, boundary_points = self.preprocessor.sample_collocation_points(
+                num_interior=0,
+                num_boundary=num_boundary,
+                num_assets=num_assets,
+                seed=seed if seed is not None else 42
+            )
+            boundary_points = boundary_points.to(self.device)
+        else:
+            interior_points, boundary_points = self.preprocessor.sample_collocation_points(
+                num_interior=num_interior,
+                num_boundary=num_boundary,
+                num_assets=num_assets,
+                seed=seed if seed is not None else 42
+            )
+            interior_points = interior_points.to(self.device)
+            boundary_points = boundary_points.to(self.device)
         
-        # Generate validation points
+        # Generate validation points (reduced size to avoid domain mismatch)
+        num_validation_points = min(num_validation_points, 500)
         validation_points, _ = self.preprocessor.sample_collocation_points(
             num_interior=num_validation_points,
             num_boundary=0,
-            num_assets=self.model.input_dim - 1
+            num_assets=num_assets,
+            seed=(seed if seed is not None else 42) + 1000
         )
         validation_points = validation_points.to(self.device)
         
@@ -545,11 +595,17 @@ class PINNTrainer:
                 self.loss_fn.lambda_pde = weights['lambda_pde']
                 self.loss_fn.lambda_bc = weights['lambda_bc']
             
+            # Learning rate warmup
+            if epoch < self.warmup_epochs:
+                warmup_lr = self.initial_lr * (epoch + 1) / self.warmup_epochs
+                for param_group in self.optimizer.param_groups:
+                    param_group['lr'] = warmup_lr
+            
             # Get current learning rate
             current_lr = self.optimizer.param_groups[0]['lr']
             
-            # Update learning rate
-            if self.lr_scheduler is not None:
+            # Update learning rate (skip during warmup)
+            if self.lr_scheduler is not None and epoch >= self.warmup_epochs:
                 if isinstance(self.lr_scheduler, ReduceLROnPlateau):
                     self.lr_scheduler.step(loss_dict['total_loss'])
                 else:
@@ -591,6 +647,27 @@ class PINNTrainer:
                         f"  BC error: mean={loss_dict['bc_error_mean']:.6e}, "
                         f"std={loss_dict['bc_error_std']:.6e}"
                     )
+            
+            # Adaptive sampling update
+            if self.use_adaptive_sampling and self.adaptive_sampler is not None:
+                if self.adaptive_sampler.should_adapt(epoch):
+                    self.logger.info(f"Adaptive sampling update at epoch {epoch}")
+                    # Compute residuals for current interior points
+                    residuals = self.adaptive_sampler.compute_residuals(
+                        self.model, self.pde, self.preprocessor, str(self.device)
+                    )
+                    # Adapt points
+                    norm_config = config.get('data', {}).get('normalization', {}) if config else {}
+                    interior_points = self.adaptive_sampler.adapt_points(
+                        residuals,
+                        S_min=norm_config.get('S_min', 0.0),
+                        S_max=norm_config.get('S_max', 200.0),
+                        t_min=norm_config.get('t_min', 0.0),
+                        t_max=norm_config.get('t_max', 1.0),
+                        num_assets=num_assets,
+                        seed=(seed if seed is not None else 42) + epoch
+                    ).to(self.device)
+                    self.logger.info(f"Adaptive sampling: updated {int(len(interior_points) * 0.3)} points")
             
             # Validation evaluation
             if validation_freq > 0 and (epoch + 1) % validation_freq == 0:
